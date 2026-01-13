@@ -1,2 +1,4 @@
 connection.json
 tmdb_cache.json
+
+.vscode/*
