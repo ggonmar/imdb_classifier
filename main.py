@@ -71,7 +71,14 @@ def load_config():
     try:
         with open(config_path, 'r', encoding='utf-8') as f:
             config = json.load(f)
-        return config.get('TMDB_API_KEY'), config.get('FOLDER')
+        
+        api_key = config.get('TMDB_API_KEY')
+        folder = config.get('FOLDER')
+        lang = config.get('LANGUAGE', 'es-ES') 
+        orig_codes = config.get('ORIGINAL_AUDIO_CODES', ['en', 'eng']) 
+        
+        return api_key, folder, lang, orig_codes
+
     except Exception:
         logger.error(f"❌ ERROR: Fallo al leer '{CONFIG_FILE}'.")
         sys.exit(1)
@@ -206,7 +213,7 @@ def search_tmdb(title, year, current_id, cache, filename_ref):
             data = {
                 'tmdb_id': details.id,
                 'imdb_id': final_id_string,
-                'title_es': details.title,
+                'title_localized': details.title, # Nueva clave
                 'title_original': details.original_title,
                 'year': details.release_date.split('-')[0] if details.release_date else '0000'
             }
@@ -220,7 +227,7 @@ def search_tmdb(title, year, current_id, cache, filename_ref):
     
     return None, False
 
-def process_file(filepath, cache, verbose):
+def process_file(filepath, cache, original_codes, verbose):
     filename = os.path.basename(filepath)
     stem_name = os.path.splitext(filename)[0]
     folder = os.path.dirname(filepath)
@@ -255,7 +262,7 @@ def process_file(filepath, cache, verbose):
         if found_suffix:
             suffix_str = f" {found_suffix}" 
 
-    # 2. EARLY EXIT
+    # 2. EARLY EXIT (Con soporte legacy para caché antigua)
     if current_id:
         cache_key = f"id_{current_id}"
         if cache_key in cache:
@@ -265,18 +272,23 @@ def process_file(filepath, cache, verbose):
             f_tag = f" {lang_tag_str}" if lang_tag_str else ""
             f_year_id = f"({cached_data['year']}) [{cached_data['imdb_id']}]"
             
-            title_es = sanitize_filename(cached_data['title_es'])
-            title_en = sanitize_filename(cached_data['title_original'])
+            # --- FIX: Soporte para claves nuevas y antiguas ---
+            cached_local = cached_data.get('title_localized', cached_data.get('title_es'))
+            cached_orig = cached_data['title_original']
             
-            candidate_name_es = f"{f_prefix}{title_es}{f_tag} {f_year_id}{suffix_str}{ext}"
-            candidate_name_en = f"{f_prefix}{title_en}{f_tag} {f_year_id}{suffix_str}{ext}"
-            
-            candidate_name_es = re.sub(r'\s+', ' ', candidate_name_es).strip()
-            candidate_name_en = re.sub(r'\s+', ' ', candidate_name_en).strip()
-            
-            if filename == candidate_name_es or filename == candidate_name_en:
-                if verbose: logger.info(f"  ⏭️ [CACHE] '{filename}' ya procesado. Saltando.")
-                return False 
+            if cached_local:
+                title_loc = sanitize_filename(cached_local)
+                title_orig = sanitize_filename(cached_orig)
+                
+                candidate_name_loc = f"{f_prefix}{title_loc}{f_tag} {f_year_id}{suffix_str}{ext}"
+                candidate_name_orig = f"{f_prefix}{title_orig}{f_tag} {f_year_id}{suffix_str}{ext}"
+                
+                candidate_name_loc = re.sub(r'\s+', ' ', candidate_name_loc).strip()
+                candidate_name_orig = re.sub(r'\s+', ' ', candidate_name_orig).strip()
+                
+                if filename == candidate_name_loc or filename == candidate_name_orig:
+                    if verbose: logger.info(f"  ⏭️ [CACHE] '{filename}' ya procesado. Saltando.")
+                    return False 
 
     # 3. LIMPIEZA
     match_year = re.search(r'[(\[\.](\d{4})[)\]\.]', filename)
@@ -292,20 +304,21 @@ def process_file(filepath, cache, verbose):
     if not movie_data:
         return False 
 
-    # 4. IDIOMA
-    final_title = movie_data['title_es']
+    # 4. IDIOMA (Fix KeyError)
+    # Obtenemos el título localizado buscando la clave nueva, y si no, la vieja
+    final_title = movie_data.get('title_localized', movie_data.get('title_es'))
     
     if lang_code:
-        if lang_code == 'en':
+        if lang_code in original_codes:
             if verbose: logger.info(f"  🏷️ Tag ({lang_code}) -> Título Original")
             final_title = movie_data['title_original']
         else:
-            if verbose: logger.info(f"  🏷️ Tag ({lang_code}) -> Título Español")
-            final_title = movie_data['title_es']
+            if verbose: logger.info(f"  🏷️ Tag ({lang_code}) -> Título Localizado")
+            # Ya tenemos final_title asignado correctamente arriba
     else:
         audios = get_audio_languages(filepath)
-        if len(audios) == 1 and audios[0] in ['eng', 'en']:
-            if verbose: logger.info("  🔊 Audio Solo Inglés -> Título Original")
+        if len(audios) == 1 and audios[0] in original_codes:
+            if verbose: logger.info(f"  🔊 Audio Solo {audios[0]} -> Título Original")
             final_title = movie_data['title_original']
     
     safe_title = sanitize_filename(final_title)
@@ -346,16 +359,15 @@ if __name__ == '__main__':
 
     logger.setLevel(logging.INFO)
 
-    api_key, root_folder = load_config()
+    api_key, root_folder, tmdb_lang, original_codes = load_config()
     
     tmdb.api_key = api_key
-    tmdb.language = 'es-ES'
+    tmdb.language = tmdb_lang 
     tmdb.debug = False 
 
     cache = load_cache()
     
     try:
-        # MODO ARCHIVO ÚNICO
         if args.file:
             target_file = os.path.abspath(args.file)
             if not os.path.exists(target_file):
@@ -364,22 +376,24 @@ if __name__ == '__main__':
             
             ext = os.path.splitext(target_file)[1].lower()
             if ext not in VIDEO_EXTENSIONS:
-                 logger.warning(f"⚠️ ADVERTENCIA: La extensión {ext} no está en la lista de video. Se intentará procesar igual.")
+                 logger.warning(f"⚠️ ADVERTENCIA: La extensión {ext} no está en la lista.")
 
             logger.info(f"--- Procesando archivo único: {target_file} ---")
-            changed = process_file(target_file, cache, args.verbose)
+            logger.info(f"--- Config: Lang={tmdb_lang}, OrigCodes={original_codes} ---")
+            
+            changed = process_file(target_file, cache, original_codes, args.verbose)
             
             if changed:
                 save_cache(cache)
                 logger.info("✓ Caché actualizada.")
 
-        # MODO ESCANEO DE CARPETA (DEFAULT)
         else:
             if not os.path.exists(root_folder):
                 logger.error(f"❌ ERROR: La carpeta raíz no existe: {root_folder}")
                 sys.exit(1)
                 
             logger.info(f"--- Escaneando: {root_folder} ---")
+            logger.info(f"--- Config: Lang={tmdb_lang}, OrigCodes={original_codes} ---")
             logger.info(f"--- Pulsa Ctrl+C para detener ---")
             
             files_processed = 0
@@ -390,7 +404,7 @@ if __name__ == '__main__':
                     if os.path.splitext(file)[1].lower() in VIDEO_EXTENSIONS:
                         full_path = os.path.join(root, file)
                         
-                        changed = process_file(full_path, cache, args.verbose)
+                        changed = process_file(full_path, cache, original_codes, args.verbose)
                         
                         if changed:
                             cache_dirty = True
@@ -409,5 +423,4 @@ if __name__ == '__main__':
 
     except KeyboardInterrupt:
         logger.warning("\n\n🛑 DETENIENDO PROCESO POR EL USUARIO...")
-        # Intentar guardar caché al salir forzosamente
         save_cache(cache)

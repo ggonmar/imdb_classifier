@@ -11,9 +11,10 @@ A robust, intelligent Python script to automatically rename your movie collectio
 * **Intelligent Renaming:**
     * **Format:** `Title (Year) [tt12345].ext`
     * **Language Logic:**
-        * Detects manual tags like `(en)`, `(es)`, `(fr)` to force Original vs. Spanish titles.
-        * If no tag is present, uses **FFmpeg** to analyze audio streams. If the only audio is English, it uses the Original Title. Otherwise, it defaults to Spanish (Spain).
-    * **Saga Support:** Preserves numerical prefixes (e.g., `1. Harry Potter`, `2. Harry Potter`) *unless* the file is in a generic folder (like `Downloads` or `Movies`).
+        * **Configurable:** You decide your preferred metadata language (Spanish, French, German, etc.).
+        * **Audio Analysis:** Uses **FFmpeg** to analyze audio streams. If the audio matches your configured "Original Audio Codes" (e.g., English), it uses the **Original Title**. Otherwise, it uses your **Preferred Language Title**.
+        * **Manual Overrides:** Detects tags like `(en)`, `(es)`, `(fr)` to force specific naming conventions.
+    * **Saga Support:** Preserves numerical prefixes (e.g., `1. Harry Potter`) *unless* the file is in a generic folder (like `Downloads` or `Movies`).
     * **Edition Preservation:** Keeps custom suffixes (e.g., `- Director's Cut`, `- 4K Remaster`).
 * **Performance:**
     * **Local Caching:** Saves API results to `tmdb_cache.json` to prevent banning and speed up subsequent runs.
@@ -34,3 +35,4 @@ A robust, intelligent Python script to automatically rename your movie collectio
 
 ```bash
 pip install tmdbv3api
+```
