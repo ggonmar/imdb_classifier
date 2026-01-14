@@ -6,14 +6,17 @@ import sys
 import logging
 import argparse
 import signal
-from difflib import SequenceMatcher
 from tmdbv3api import TMDb, Movie, Search, Find
 
 # ==========================================
-# CONFIGURACIÓN
+# CONSTANTES DE RUTAS ABSOLUTAS
 # ==========================================
-CONFIG_FILE = 'connection.json'
-CACHE_FILE = 'tmdb_cache.json'
+# Obtenemos la ruta absoluta donde reside ESTE script
+SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
+
+# Forzamos que los archivos de config y caché se busquen SIEMPRE junto al script
+CONFIG_FILE_PATH = os.path.join(SCRIPT_DIR, 'connection.json')
+CACHE_FILE_PATH = os.path.join(SCRIPT_DIR, 'tmdb_cache.json')
 
 VIDEO_EXTENSIONS = {'.avi', '.mp4', '.mkv', '.divx', '.iso', '.mpg', '.mpeg', '.m2ts', '.vob', '.wmv'}
 
@@ -58,18 +61,14 @@ signal.signal(signal.SIGINT, signal_handler)
 # HERRAMIENTAS
 # ==========================================
 def load_config():
-    script_dir = os.path.dirname(os.path.abspath(__file__))
-    config_path = os.path.join(script_dir, CONFIG_FILE)
-
-    if not os.path.exists(config_path):
-        if os.path.exists(CONFIG_FILE):
-            config_path = CONFIG_FILE
-        else:
-            logger.error(f"❌ ERROR FATAL: No se encuentra '{CONFIG_FILE}'.")
-            sys.exit(1)
+    # Usamos la ruta absoluta calculada al inicio
+    if not os.path.exists(CONFIG_FILE_PATH):
+        logger.error(f"❌ ERROR FATAL: No se encuentra el archivo de configuración.")
+        logger.error(f"   Ruta esperada: {CONFIG_FILE_PATH}")
+        sys.exit(1)
 
     try:
-        with open(config_path, 'r', encoding='utf-8') as f:
+        with open(CONFIG_FILE_PATH, 'r', encoding='utf-8') as f:
             config = json.load(f)
         
         api_key = config.get('TMDB_API_KEY')
@@ -80,20 +79,21 @@ def load_config():
         return api_key, folder, lang, orig_codes
 
     except Exception:
-        logger.error(f"❌ ERROR: Fallo al leer '{CONFIG_FILE}'.")
+        logger.error(f"❌ ERROR: Fallo al leer '{CONFIG_FILE_PATH}'.")
         sys.exit(1)
 
 def load_cache():
-    if os.path.exists(CACHE_FILE):
+    # Usamos la ruta absoluta calculada al inicio
+    if os.path.exists(CACHE_FILE_PATH):
         try:
-            with open(CACHE_FILE, 'r', encoding='utf-8') as f:
+            with open(CACHE_FILE_PATH, 'r', encoding='utf-8') as f:
                 return json.load(f)
         except: return {}
     return {}
 
 def save_cache(cache):
     try:
-        with open(CACHE_FILE, 'w', encoding='utf-8') as f:
+        with open(CACHE_FILE_PATH, 'w', encoding='utf-8') as f:
             json.dump(cache, f, ensure_ascii=False, indent=2)
     except: pass
 
@@ -145,7 +145,11 @@ def get_audio_languages(filepath):
 # LÓGICA TMDB
 # ==========================================
 def search_tmdb(title, year, current_id, cache, filename_ref):
-    cache_key = f"id_{current_id}" if current_id else f"search_{title}_{year}"
+    if current_id:
+        cache_key = f"id_{current_id}"
+    else:
+        year_suffix = f"_{year}" if year else ""
+        cache_key = f"search_{title}{year_suffix}"
     
     if cache_key in cache:
         return cache[cache_key], False 
@@ -213,7 +217,7 @@ def search_tmdb(title, year, current_id, cache, filename_ref):
             data = {
                 'tmdb_id': details.id,
                 'imdb_id': final_id_string,
-                'title_localized': details.title, # Nueva clave
+                'title_localized': details.title,
                 'title_original': details.original_title,
                 'year': details.release_date.split('-')[0] if details.release_date else '0000'
             }
@@ -262,7 +266,7 @@ def process_file(filepath, cache, original_codes, verbose):
         if found_suffix:
             suffix_str = f" {found_suffix}" 
 
-    # 2. EARLY EXIT (Con soporte legacy para caché antigua)
+    # 2. EARLY EXIT
     if current_id:
         cache_key = f"id_{current_id}"
         if cache_key in cache:
@@ -272,7 +276,6 @@ def process_file(filepath, cache, original_codes, verbose):
             f_tag = f" {lang_tag_str}" if lang_tag_str else ""
             f_year_id = f"({cached_data['year']}) [{cached_data['imdb_id']}]"
             
-            # --- FIX: Soporte para claves nuevas y antiguas ---
             cached_local = cached_data.get('title_localized', cached_data.get('title_es'))
             cached_orig = cached_data['title_original']
             
@@ -304,8 +307,7 @@ def process_file(filepath, cache, original_codes, verbose):
     if not movie_data:
         return False 
 
-    # 4. IDIOMA (Fix KeyError)
-    # Obtenemos el título localizado buscando la clave nueva, y si no, la vieja
+    # 4. IDIOMA
     final_title = movie_data.get('title_localized', movie_data.get('title_es'))
     
     if lang_code:
@@ -314,7 +316,6 @@ def process_file(filepath, cache, original_codes, verbose):
             final_title = movie_data['title_original']
         else:
             if verbose: logger.info(f"  🏷️ Tag ({lang_code}) -> Título Localizado")
-            # Ya tenemos final_title asignado correctamente arriba
     else:
         audios = get_audio_languages(filepath)
         if len(audios) == 1 and audios[0] in original_codes:
@@ -364,6 +365,12 @@ if __name__ == '__main__':
     tmdb.api_key = api_key
     tmdb.language = tmdb_lang 
     tmdb.debug = False 
+
+    # LOG para confirmar que ha cogido bien los paths absolutos
+    if args.verbose:
+        logger.info(f"ℹ️ Directorio Script: {SCRIPT_DIR}")
+        logger.info(f"ℹ️ Archivo Caché: {CACHE_FILE_PATH}")
+        logger.info(f"ℹ️ Archivo Config: {CONFIG_FILE_PATH}")
 
     cache = load_cache()
     
